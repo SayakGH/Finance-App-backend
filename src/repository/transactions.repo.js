@@ -1,0 +1,157 @@
+const {
+  PutCommand,
+  ScanCommand,
+  DeleteCommand,
+  GetCommand,
+} = require("@aws-sdk/lib-dynamodb");
+const { v4: uuidv4 } = require("uuid");
+const { dynamoDB } = require("../config/dynamo");
+
+const TABLE_NAME = "Finance_app_transactions";
+
+const getTransactionsByWalletId = async (walletId) => {
+  if (!walletId) {
+    throw new Error("Missing required parameter: walletId cannot be undefined");
+  }
+
+  const params = {
+    TableName: TABLE_NAME,
+    FilterExpression: "walletId = :walletId",
+    ExpressionAttributeValues: { ":walletId": walletId },
+  };
+
+  try {
+    const command = new ScanCommand(params);
+    const response = await dynamoDB.send(command);
+    return response.Items;
+  } catch (err) {
+    throw new Error(`DynamoDB GetTransactions Error: ${err.message}`);
+  }
+};
+
+const createTransaction = async (
+  walletId,
+  amount,
+  type,
+  category,
+  userId,
+  date,
+) => {
+  const newId = uuidv4();
+  const newTransaction = {
+    id: newId,
+    walletId,
+    amount,
+    type, // "income" or "expense"
+    category,
+    userId,
+    date: date || new Date().toISOString(),
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const params = {
+    TableName: TABLE_NAME,
+    Item: newTransaction,
+    ConditionExpression: "attribute_not_exists(id)",
+  };
+
+  try {
+    const command = new PutCommand(params);
+    await dynamoDB.send(command);
+    return newTransaction;
+  } catch (err) {
+    throw new Error(`DynamoDB Create Transaction Error: ${err.message}`);
+  }
+};
+
+// 3. DELETE TRANSACTION (Secure)
+// Only deletes the transaction if the ID matches AND it belongs to the provided userId
+const deleteTransactionById = async (id, userId) => {
+  if (!id || !userId) {
+    throw new Error("Missing required parameters: id and userId are required");
+  }
+
+  const params = {
+    TableName: TABLE_NAME,
+    Key: { id: id },
+    ConditionExpression: "userId = :userId",
+    ExpressionAttributeValues: {
+      ":userId": userId,
+    },
+  };
+
+  try {
+    const command = new DeleteCommand(params);
+    await dynamoDB.send(command);
+    return true;
+  } catch (err) {
+    // If condition fails (transaction doesn't belong to user or doesn't exist)
+    if (err.name === "ConditionalCheckFailedException") {
+      return false;
+    }
+    throw new Error(`DynamoDB Delete Transaction Error: ${err.message}`);
+  }
+};
+
+const getRecentTransactionsByUserId = async (userId, limit = 10) => {
+  if (!userId) {
+    throw new Error("Missing required parameter: userId cannot be undefined");
+  }
+
+  const params = {
+    TableName: TABLE_NAME,
+    FilterExpression: "userId = :userId",
+    ExpressionAttributeValues: { ":userId": userId },
+  };
+
+  try {
+    const command = new ScanCommand(params);
+    const response = await dynamoDB.send(command);
+
+    // 1. Get all transactions for the user
+    let transactions = response.Items || [];
+
+    // 2. Sort them by date in descending order (newest first)
+    transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    // 3. Slice the top N results (default is 10)
+    return transactions.slice(0, limit);
+  } catch (err) {
+    throw new Error(`DynamoDB Get Recent Transactions Error: ${err.message}`);
+  }
+};
+
+const getTransactionById = async (id, userId) => {
+  if (!id || !userId) {
+    throw new Error("Missing required parameters: id and userId are required");
+  }
+
+  const params = {
+    TableName: TABLE_NAME, // "Finance_app_transactions"
+    Key: { id: id },
+  };
+
+  try {
+    const command = new GetCommand(params);
+    const response = await dynamoDB.send(command);
+    const transaction = response.Item;
+
+    // Security Check: If the transaction doesn't exist, or if it belongs to a different user, return null.
+    if (!transaction || transaction.userId !== userId) {
+      return null;
+    }
+
+    return transaction;
+  } catch (err) {
+    throw new Error(`DynamoDB Get Transaction By ID Error: ${err.message}`);
+  }
+};
+
+module.exports = {
+  getTransactionsByWalletId,
+  createTransaction,
+  deleteTransactionById,
+  getRecentTransactionsByUserId,
+  getTransactionById,
+};
