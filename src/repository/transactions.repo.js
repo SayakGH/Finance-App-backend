@@ -4,7 +4,7 @@ const {
   DeleteCommand,
   GetCommand,
 } = require("@aws-sdk/lib-dynamodb");
-const { v4: uuidv4 } = require("uuid");
+const { randomUUID } = require("crypto");
 const { dynamoDB } = require("../config/dynamo");
 
 const TABLE_NAME = "Finance_app_transactions";
@@ -23,7 +23,11 @@ const getTransactionsByWalletId = async (walletId) => {
   try {
     const command = new ScanCommand(params);
     const response = await dynamoDB.send(command);
-    return response.Items;
+    const transactions = response.Items || [];
+
+    // Return only the latest 10 transactions (newest first)
+    transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
+    return transactions.slice(0, 10);
   } catch (err) {
     throw new Error(`DynamoDB GetTransactions Error: ${err.message}`);
   }
@@ -37,7 +41,7 @@ const createTransaction = async (
   userId,
   date,
 ) => {
-  const newId = uuidv4();
+  const newId = randomUUID();
   const newTransaction = {
     id: newId,
     walletId,
@@ -91,6 +95,46 @@ const deleteTransactionById = async (id, userId) => {
       return false;
     }
     throw new Error(`DynamoDB Delete Transaction Error: ${err.message}`);
+  }
+};
+
+const deleteTransactionsByWalletIdAndUserId = async (walletId, userId) => {
+  if (!walletId || !userId) {
+    throw new Error(
+      "Missing required parameters: walletId and userId are required",
+    );
+  }
+
+  const params = {
+    TableName: TABLE_NAME,
+    FilterExpression: "walletId = :walletId AND userId = :userId",
+    ExpressionAttributeValues: {
+      ":walletId": walletId,
+      ":userId": userId,
+    },
+  };
+
+  try {
+    const command = new ScanCommand(params);
+    const response = await dynamoDB.send(command);
+    const transactions = response.Items || [];
+
+    await Promise.all(
+      transactions.map((transaction) =>
+        dynamoDB.send(
+          new DeleteCommand({
+            TableName: TABLE_NAME,
+            Key: { id: transaction.id },
+            ConditionExpression: "userId = :userId",
+            ExpressionAttributeValues: { ":userId": userId },
+          }),
+        ),
+      ),
+    );
+
+    return transactions.length;
+  } catch (err) {
+    throw new Error(`DynamoDB Delete Wallet Transactions Error: ${err.message}`);
   }
 };
 
@@ -152,6 +196,7 @@ module.exports = {
   getTransactionsByWalletId,
   createTransaction,
   deleteTransactionById,
+  deleteTransactionsByWalletIdAndUserId,
   getRecentTransactionsByUserId,
   getTransactionById,
 };

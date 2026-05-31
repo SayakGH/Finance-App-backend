@@ -5,8 +5,9 @@ const {
   GetCommand,
   UpdateCommand,
 } = require("@aws-sdk/lib-dynamodb");
-const { v4: uuidv4 } = require("uuid");
+const { randomUUID } = require("crypto");
 const { dynamoDB } = require("../config/dynamo");
+const transactionsRepo = require("./transactions.repo");
 
 const TABLE_NAME = "Finance_app_wallets";
 
@@ -28,7 +29,7 @@ const getWalletsByUserId = async (userId) => {
 };
 
 const createWallet = async (name, balance, userId) => {
-  const newId = uuidv4();
+  const newId = randomUUID();
   const newWallet = {
     id: newId,
     createdAt: new Date().toISOString(),
@@ -55,23 +56,23 @@ const createWallet = async (name, balance, userId) => {
 };
 
 const deleteWalletById = async (id, userId) => {
+  const wallet = await getWalletById(id, userId);
+  if (!wallet) {
+    return false;
+  }
+
   const params = {
     TableName: TABLE_NAME,
     Key: { id: id },
-    ConditionExpression: "userId = :userId",
-    ExpressionAttributeValues: {
-      ":userId": userId,
-    },
   };
 
   try {
+    await transactionsRepo.deleteTransactionsByWalletIdAndUserId(id, userId);
+
     const command = new DeleteCommand(params);
     await dynamoDB.send(command);
     return true;
   } catch (err) {
-    if (err.name === "ConditionalCheckFailedException") {
-      return false;
-    }
     throw new Error(`DynamoDB Delete Wallet Error: ${err.message}`);
   }
 };

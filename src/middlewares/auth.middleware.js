@@ -1,7 +1,8 @@
 const jwt = require("jsonwebtoken");
+const authRepo = require("../repository/auth.repo");
 require("dotenv").config();
 
-const authMiddleware = (req, res, next) => {
+const authMiddleware = async (req, res, next) => {
   const header = req.headers.authorization;
 
   if (!header || !header.startsWith("Bearer ")) {
@@ -11,7 +12,18 @@ const authMiddleware = (req, res, next) => {
   const token = header.split(" ")[1];
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    let isRevoked = false;
+    try {
+      isRevoked = await authRepo.isTokenRevoked(token.trim());
+    } catch (revokedErr) {
+      console.error("Auth Middleware revoked-check error:", revokedErr.message);
+    }
+
+    if (isRevoked) {
+      return res.status(401).json({ message: "Token revoked" });
+    }
+
+    const decoded = jwt.verify(token.trim(), process.env.JWT_SECRET);
 
     // Attach decoded info (id, role) to request
     // Ensure your generateToken function uses 'id' or '_id' in the payload
