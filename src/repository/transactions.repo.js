@@ -9,7 +9,7 @@ const { dynamoDB } = require("../config/dynamo");
 
 const TABLE_NAME = "Finance_app_transactions";
 
-const getTransactionsByWalletId = async (walletId) => {
+const getTransactionsByWalletId = async (walletId, page = 1, limit = 10) => {
   if (!walletId) {
     throw new Error("Missing required parameter: walletId cannot be undefined");
   }
@@ -24,10 +24,22 @@ const getTransactionsByWalletId = async (walletId) => {
     const command = new ScanCommand(params);
     const response = await dynamoDB.send(command);
     const transactions = response.Items || [];
-
-    // Return only the latest 10 transactions (newest first)
     transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
-    return transactions.slice(0, 10);
+
+    const totalItems = transactions.length;
+    const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / limit);
+    const startIndex = (page - 1) * limit;
+    const paginatedTransactions = transactions.slice(startIndex, startIndex + limit);
+
+    return {
+      transactions: paginatedTransactions,
+      pagination: {
+        page,
+        limit,
+        totalItems,
+        totalPages,
+      },
+    };
   } catch (err) {
     throw new Error(`DynamoDB GetTransactions Error: ${err.message}`);
   }
@@ -38,6 +50,7 @@ const createTransaction = async (
   amount,
   type,
   category,
+  description,
   userId,
   date,
 ) => {
@@ -48,6 +61,7 @@ const createTransaction = async (
     amount,
     type, // "income" or "expense"
     category,
+    description: description || "",
     userId,
     date: date || new Date().toISOString(),
     createdAt: new Date().toISOString(),
@@ -66,6 +80,71 @@ const createTransaction = async (
     return newTransaction;
   } catch (err) {
     throw new Error(`DynamoDB Create Transaction Error: ${err.message}`);
+  }
+};
+
+const searchTransactionsByDescription = async (
+  userId,
+  walletId,
+  searchQuery,
+  page = 1,
+  limit = 10,
+) => {
+  if (!userId || !walletId) {
+    throw new Error(
+      "Missing required parameters: userId and walletId are required",
+    );
+  }
+
+  const query = (searchQuery || "").trim().toLowerCase();
+  if (!query) {
+    return {
+      transactions: [],
+      pagination: {
+        page,
+        limit,
+        totalItems: 0,
+        totalPages: 0,
+      },
+    };
+  }
+
+  const params = {
+    TableName: TABLE_NAME,
+    FilterExpression: "userId = :userId AND walletId = :walletId",
+    ExpressionAttributeValues: {
+      ":userId": userId,
+      ":walletId": walletId,
+    },
+  };
+
+  try {
+    const command = new ScanCommand(params);
+    const response = await dynamoDB.send(command);
+    const transactions = response.Items || [];
+
+    const filtered = transactions.filter((transaction) =>
+      (transaction.description || "").toLowerCase().includes(query),
+    );
+
+    filtered.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const totalItems = filtered.length;
+    const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / limit);
+    const startIndex = (page - 1) * limit;
+    const paginatedTransactions = filtered.slice(startIndex, startIndex + limit);
+
+    return {
+      transactions: paginatedTransactions,
+      pagination: {
+        page,
+        limit,
+        totalItems,
+        totalPages,
+      },
+    };
+  } catch (err) {
+    throw new Error(`DynamoDB Search Transactions Error: ${err.message}`);
   }
 };
 
@@ -199,4 +278,5 @@ module.exports = {
   deleteTransactionsByWalletIdAndUserId,
   getRecentTransactionsByUserId,
   getTransactionById,
+  searchTransactionsByDescription,
 };

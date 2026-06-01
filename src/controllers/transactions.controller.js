@@ -3,7 +3,7 @@ const walletRepo = require("../repository/wallet.repo");
 
 exports.createTransaction = async (req, res) => {
   try {
-    const { walletId, category, amount, type, date } = req.body;
+    const { walletId, category, amount, type, date, description } = req.body;
     const userId = req.user.userId; // Ensure this matches your auth middleware
 
     // 1. Basic Validations
@@ -49,6 +49,7 @@ exports.createTransaction = async (req, res) => {
       amount,
       type,
       category,
+      description,
       userId,
       date, // Assuming you might pass a custom date, otherwise repo handles fallback
     );
@@ -59,6 +60,7 @@ exports.createTransaction = async (req, res) => {
     return res.status(201).json({
       message: "Transaction created successfully",
       transaction: newTransaction,
+      currentBalance: newBalance,
       newWalletBalance: newBalance,
     });
   } catch (err) {
@@ -117,6 +119,7 @@ exports.deleteTransaction = async (req, res) => {
 
     return res.status(200).json({
       message: "Transaction deleted successfully",
+      currentBalance: reversedBalance,
       newWalletBalance: reversedBalance,
     });
   } catch (err) {
@@ -131,6 +134,14 @@ exports.getTransactionsByWalletId = async (req, res) => {
   try {
     const walletId = req.params.walletId;
     const userId = req.user.userId;
+    const page = Math.max(
+      1,
+      parseInt(req.query.page || req.query.pageNo, 10) || 1,
+    );
+    const limit = Math.max(
+      1,
+      parseInt(req.query.limit || req.query.pageSize, 10) || 10,
+    );
 
     if (!walletId) {
       return res.status(400).json({ message: "Wallet ID is required" });
@@ -145,20 +156,54 @@ exports.getTransactionsByWalletId = async (req, res) => {
     }
 
     // 2. Fetch the transactions
-    const transactions =
-      await transactionRepo.getTransactionsByWalletId(walletId);
+    const result = await transactionRepo.getTransactionsByWalletId(
+      walletId,
+      page,
+      limit,
+    );
 
-    // Optional: Return an empty array instead of 404 if there are simply no transactions yet
-    if (!transactions) {
-      return res.status(200).json({ transactions: [] });
-    }
-
-    return res.status(200).json({ transactions });
+    return res.status(200).json(result);
   } catch (err) {
     console.error("Get Transactions error:", err);
     return res
       .status(500)
       .json({ message: "Server error", error: err.message });
+  }
+};
+
+exports.searchTransactions = async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const walletId = req.query.walletId;
+    const search = (req.query.search || "").trim();
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit, 10) || 10);
+
+    if (!walletId) {
+      return res.status(400).json({ message: "walletId query parameter is required" });
+    }
+
+    if (!search) {
+      return res.status(400).json({ message: "search query parameter is required" });
+    }
+
+    const wallet = await walletRepo.getWalletById(walletId, userId);
+    if (!wallet) {
+      return res.status(404).json({ message: "Wallet not found or unauthorized" });
+    }
+
+    const result = await transactionRepo.searchTransactionsByDescription(
+      userId,
+      walletId,
+      search,
+      page,
+      limit,
+    );
+
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error("Search Transactions error:", err);
+    return res.status(500).json({ message: "Server error", error: err.message });
   }
 };
 
