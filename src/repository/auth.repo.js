@@ -213,6 +213,35 @@ const updateUserNameById = async (id, name) => {
   }
 };
 
+const updateUserPasswordById = async (id, hashedPassword) => {
+  if (!id || !hashedPassword) {
+    throw new Error(
+      "Missing required parameters: id and hashedPassword are required",
+    );
+  }
+
+  const params = {
+    TableName: TABLE_NAME,
+    Key: { _id: id },
+    UpdateExpression: "SET #password = :password",
+    ExpressionAttributeNames: {
+      "#password": "password",
+    },
+    ExpressionAttributeValues: {
+      ":password": hashedPassword,
+    },
+    ReturnValues: "ALL_NEW",
+  };
+
+  try {
+    const command = new UpdateCommand(params);
+    const response = await dynamoDB.send(command);
+    return response.Attributes;
+  } catch (err) {
+    throw new Error(`DynamoDB Update User Password Error: ${err.message}`);
+  }
+};
+
 module.exports = {
   findUserById,
   findUserByEmail,
@@ -221,4 +250,5 @@ module.exports = {
   revokeToken,
   isTokenRevoked,
   updateUserNameById,
+  updateUserPasswordById,
 };
